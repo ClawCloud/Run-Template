@@ -1,0 +1,169 @@
+apiVersion: app.claw.cloud/v1
+kind: Template
+metadata:
+  name: openclaw
+spec:
+  title: 'OpenClaw (html-based setup wizard)'
+  type: community
+  author: 'MiaoDX'
+  author_id: xGZkDTmOo9
+  date: 2026-02-12
+  url: 'https://openclaw.ai/'
+  gitRepo: 'https://github.com/ChaptersOfFloatingLife/clawdbot-railway-template'
+  description: 'Self-hosted OpenClaw with a browser-based setup wizard — no SSH or CLI needed.'
+  readme: 'https://raw.githubusercontent.com/ChaptersOfFloatingLife/clawdbot-railway-template/refs/heads/main/README.md'
+  icon: 'https://openclaw.ai/favicon.svg'
+  images:
+    - './setup_01.png'
+    - './setup_02.png'
+    - './result_01.png'
+    - './result_02.png'
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: openclaw-${{ random(8) }}
+    app_host:
+      type: string
+      value: openclaw-${{ random(8) }}
+    gateway_token:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    setup_password:
+      description: 'Password to protect the /setup wizard (required)'
+      type: string
+      default: ''
+      required: true
+    gateway_token:
+      description: 'Gateway admin token (leave blank to auto-generate)'
+      type: string
+      default: ''
+      required: false
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/chaptersoffloatinglife/openclaw-template:v2026.2.9-260212
+    deploy.run.claw.cloud/minReplicas: '1'
+    deploy.run.claw.cloud/maxReplicas: '1'
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+    app: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/chaptersoffloatinglife/openclaw-template:v2026.2.9-260212
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PORT
+              value: '8080'
+            - name: SETUP_PASSWORD
+              value: ${{ inputs.setup_password }}
+            - name: OPENCLAW_STATE_DIR
+              value: /data/.openclaw
+            - name: OPENCLAW_GATEWAY_TOKEN
+              value: ${{ inputs.gateway_token || defaults.gateway_token }}
+            - name: OPENCLAW_WORKSPACE_DIR
+              value: /data/workspace
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: vn-data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 2000m
+              memory: 4Gi
+  volumeClaimTemplates:
+    - metadata:
+        annotations:
+          path: /data
+          value: '8'
+        name: vn-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 8Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - port: 8080
+  selector:
+    app: ${{ defaults.app_name }}
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+    run.claw.cloud/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+      secretName: ${{ CLAWCLOUD_CERT_SECRET_NAME }}
+
+---
+apiVersion: app.claw.cloud/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: "https://openclaw.ai/favicon.svg"
+  name: "OpenClaw"
+  type: link
