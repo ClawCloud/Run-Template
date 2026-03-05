@@ -69,13 +69,13 @@ spec:
       containers:
         - name: ${{ defaults.app_name }}
           image: openlistteam/openlist:latest-lite
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
           env:
             - name: TZ
               value: Asia/Shanghai
-            - name: PUID
-              value: "0"
-            - name: PGID
-              value: "0"
             - name: UMASK
               value: "022"
             - name: OPENLIST_ADMIN_PASSWORD
