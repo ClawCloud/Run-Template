@@ -1,0 +1,134 @@
+apiVersion: app.claw.cloud/v1
+kind: Template
+metadata:
+  name: contextcompressor
+spec:
+  title: ContextCompressor
+  type: community
+  author: JackNie
+  author_id: 180503656
+  date: 2026-03-09
+  url: https://github.com/JackNie/contextcompressor
+  gitRepo: https://github.com/JackNie/contextcompressor
+  description: >
+    ContextCompressor is an AI-powered tool that intelligently compresses long
+    context and prompts before sending them to LLMs, reducing token usage by up
+    to 80% while preserving core semantics. Save significant API costs with
+    smart NLP-based summarization, entity preservation, and adjustable
+    compression levels (light/medium/heavy). Essential for developers building
+    cost-effective AI applications.
+  readme: https://raw.githubusercontent.com/JackNie/Run-Template/main/template/contextcompressor/README.md
+  icon: https://raw.githubusercontent.com/JackNie/Run-Template/main/template/contextcompressor/icon.png
+  templateType: inline
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_host:
+      type: string
+      value: ${{ random(8) }}
+    app_name:
+      type: string
+      value: contextcompressor-${{ random(8) }}
+  inputs:
+    openai_api_key:
+      description: 'Your OpenAI API Key for LLM-based compression'
+      type: string
+      default: ''
+      required: true
+    compression_level:
+      description: 'Default compression level: light (80%), medium (50%), heavy (20%)'
+      type: string
+      default: 'medium'
+      required: false
+    volume_size:
+      description: 'Storage size (Gi)'
+      type: string
+      default: '1'
+      required: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: jacknie/contextcompressor:latest
+    deploy.run.claw.cloud/minReplicas: '1'
+    deploy.run.claw.cloud/maxReplicas: '1'
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+    app: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: jacknie/contextcompressor:latest
+          env:
+            - name: OPENAI_API_KEY
+              value: ${{ inputs.openai_api_key }}
+            - name: DEFAULT_COMPRESSION_LEVEL
+              value: ${{ inputs.compression_level }}
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          ports:
+            - containerPort: 8080
+          imagePullPolicy: IfNotPresent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - port: 8080
+  selector:
+    app: ${{ defaults.app_name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+    run.claw.cloud/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/ssl-redirect: 'false'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /()(.*)
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 8080
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+      secretName: ${{ CLAWCLOUD_CERT_SECRET_NAME }}
