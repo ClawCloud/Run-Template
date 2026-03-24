@@ -3,14 +3,14 @@ kind: Template
 metadata:
   name: openclaw
 spec:
-  title: 'OpenClaw (Official AI Assistant)'
+  title: 'OpenClaw (AI Command Center)'
   type: official
   author: 'ClawCloud Run'
   author_id: 180503656
   date: 2026-03-25
   url: 'https://openclaw.ai/'
   gitRepo: 'https://github.com/openclaw/openclaw'
-  description: 'Personal AI assistant with multi-channel support (WhatsApp, Telegram, Discord) and MCP tools. Optimized for ClawCloud.'
+  description: 'Your Personal AI Command Center. Features Agent Swarm (Coder, Researcher, Manager), Voice Mode, Local Knowledge Base, and MCP integrations.'
   readme: 'https://raw.githubusercontent.com/openclaw/openclaw/refs/heads/main/README.md'
   icon: 'https://openclaw.ai/favicon.svg'
   templateType: inline
@@ -29,8 +29,9 @@ spec:
       type: string
       value: ${{ random(64) }}
   inputs:
+    # 1. AI Providers
     openai_api_key:
-      description: 'OpenAI API Key'
+      description: 'OpenAI API Key (Required for Proxy & Whisper)'
       type: string
       default: ''
       required: false
@@ -40,7 +41,7 @@ spec:
       default: 'gpt-4o'
       required: false
     anthropic_api_key:
-      description: 'Anthropic API Key'
+      description: 'Anthropic API Key (Best for Coding)'
       type: string
       default: ''
       required: false
@@ -55,19 +56,28 @@ spec:
       default: ''
       required: false
     groq_api_key:
-      description: 'Groq API Key (for fast DeepSeek-R1)'
+      description: 'Groq API Key (Fastest DeepSeek-R1)'
       type: string
       default: ''
       required: false
+    
+    # 2. Advanced Integrations
     mcp_google_maps_key:
       description: 'Google Maps API Key for MCP (Optional)'
       type: string
       default: ''
       required: false
-    system_prompt_custom:
-      description: 'Custom identity for your AI assistant'
+    elevenlabs_api_key:
+      description: 'ElevenLabs API Key for Human-like Voice Mode (Optional)'
       type: string
-      default: 'You are an autonomous executive assistant running on ClawCloud infrastructure.'
+      default: ''
+      required: false
+    
+    # 3. System Defaults
+    system_prompt_manager:
+      description: 'Identity for the Default Manager Agent'
+      type: string
+      default: 'You are the Chief of Staff. Coordinate tasks, manage schedules, and delegate complex coding to the Coder agent.'
       required: false
 ---
 # Application StatefulSet
@@ -94,17 +104,21 @@ spec:
     spec:
       automountServiceAccountToken: false
       initContainers:
-        - name: configure-openclaw
+        - name: configure-openclaw-swarm
           image: alpine
           command:
             - /bin/sh
             - -c
             - |
+              # Create Base Directories
               mkdir -p /home/node/.openclaw/agents/default
+              mkdir -p /home/node/.openclaw/agents/coder
+              mkdir -p /home/node/.openclaw/agents/researcher
               mkdir -p /home/node/.openclaw/workspace
+              mkdir -p /home/node/.openclaw/knowledge
               mkdir -p /home/node/.npm
               
-              # Generate openclaw.json
+              # Generate Global openclaw.json
               cat > /home/node/.openclaw/openclaw.json <<EOF
               {
                 "models": {
@@ -113,7 +127,8 @@ spec:
                     "openai": { "apiKey": "${{ inputs.openai_api_key }}", "enabled": ${{(inputs.openai_api_key != "")}} },
                     "anthropic": { "apiKey": "${{ inputs.anthropic_api_key }}", "enabled": ${{(inputs.anthropic_api_key != "")}} },
                     "deepseek": { "apiKey": "${{ inputs.deepseek_api_key }}", "enabled": ${{(inputs.deepseek_api_key != "")}}, "contextWindow": 16000 },
-                    "groq": { "apiKey": "${{ inputs.groq_api_key }}", "enabled": ${{(inputs.groq_api_key != "")}} }
+                    "groq": { "apiKey": "${{ inputs.groq_api_key }}", "enabled": ${{(inputs.groq_api_key != "")}} },
+                    "elevenlabs": { "apiKey": "${{ inputs.elevenlabs_api_key }}", "enabled": ${{(inputs.elevenlabs_api_key != "")}} }
                   }
                 },
                 "agents": {
@@ -127,6 +142,7 @@ spec:
                 "plugins": {
                   "entries": {
                     "telegram": { "enabled": true },
+                    "whatsapp": { "enabled": true },
                     "@openclaw/mcp-bridge": {
                       "enabled": true,
                       "servers": {
@@ -140,25 +156,57 @@ spec:
                           "enabled": true,
                           "command": "npx",
                           "args": ["-y", "@modelcontextprotocol/server-brave-search"]
+                        },
+                        "local-knowledge": {
+                          "enabled": true,
+                          "command": "npx",
+                          "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/node/.openclaw/knowledge"]
                         }
                       }
                     }
                   }
                 },
-                "gateway": { "controlUi": { "enabled": true, "allowInsecureAuth": true } }
+                "gateway": { 
+                  "controlUi": { "enabled": true, "allowInsecureAuth": true },
+                  "proxy": { "enabled": true } 
+                }
               }
               EOF
 
-              # Set Custom Identity
+              # 1. Manager Agent (Default)
               cat > /home/node/.openclaw/agents/default/agent.md <<EOF
               # Identity
-              ${{ inputs.system_prompt_custom }}
+              ${{ inputs.system_prompt_manager }}
+              
+              # Voice (ElevenLabs override)
+              <voice id="Rachel" stability="0.5" similarity_boost="0.75" />
 
               # Context
-              You are running on ClawCloud High-Performance Infrastructure.
-              User's Gateway Token: ${{ defaults.gateway_token }}
+              You are running on ClawCloud. You have access to local knowledge in /home/node/.openclaw/knowledge.
+              If a task involves deep coding, recommend switching to the 'coder' agent.
               EOF
 
+              # 2. Coder Agent
+              cat > /home/node/.openclaw/agents/coder/agent.md <<EOF
+              # Identity
+              You are a Senior Principal Engineer. You write clean, DRY, and secure code.
+              
+              # Workflow
+              Always think before writing code. Use MCP tools to read the filesystem if needed.
+              Focus strictly on the technical implementation. No fluff.
+              EOF
+
+              # 3. Researcher Agent
+              cat > /home/node/.openclaw/agents/researcher/agent.md <<EOF
+              # Identity
+              You are a Lead Researcher. You verify facts, search the web, and summarize data.
+              
+              # Workflow
+              Always use the Brave Search MCP tool to find the latest information. Do not guess facts.
+              Cite your sources with URLs.
+              EOF
+
+              # Permissions Fix
               chown -R 1000:1000 /home/node/.openclaw
               chown -R 1000:1000 /home/node/.npm
           volumeMounts:
@@ -188,8 +236,8 @@ spec:
               mountPath: /home/node/.npm
           resources:
             requests:
-              cpu: 200m
-              memory: 512Mi
+              cpu: 250m
+              memory: 768Mi
             limits:
               cpu: 1000m
               memory: 2Gi
@@ -200,7 +248,7 @@ spec:
         accessModes: [ "ReadWriteOnce" ]
         resources:
           requests:
-            storage: 1Gi
+            storage: 2Gi
     - metadata:
         name: npm-cache
       spec:
