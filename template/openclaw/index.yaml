@@ -1,0 +1,337 @@
+apiVersion: app.claw.cloud/v1
+kind: Template
+metadata:
+  name: openclaw
+spec:
+  title: 'OpenClaw (AI Command Center & Co-Pilot)'
+  type: official
+  author: 'ClawCloud Run'
+  author_id: 180503656
+  date: 2026-03-25
+  url: 'https://openclaw.ai/'
+  gitRepo: 'https://github.com/openclaw/openclaw'
+  description: 'Ultimate AI Command Center for ClawCloud. Features Agent Swarm, GitHub Knowledge Ingestion, infrastructure awareness, and Voice Mode.'
+  readme: 'https://raw.githubusercontent.com/openclaw/openclaw/refs/heads/main/README.md'
+  icon: 'https://openclaw.ai/favicon.svg'
+  templateType: inline
+  locale: en
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_name:
+      type: string
+      value: openclaw-${{ random(8) }}
+    app_host:
+      type: string
+      value: openclaw-${{ random(8) }}
+    gateway_token:
+      type: string
+      value: ${{ random(64) }}
+  inputs:
+    # 1. AI Providers
+    openai_api_key:
+      description: 'OpenAI API Key (Required for Proxy & Whisper)'
+      type: string
+      default: ''
+      required: false
+    openai_model:
+      description: 'Default OpenAI Model'
+      type: string
+      default: 'gpt-4o'
+      required: false
+    anthropic_api_key:
+      description: 'Anthropic API Key (Best for Coding)'
+      type: string
+      default: ''
+      required: false
+    anthropic_model:
+      description: 'Default Anthropic Model'
+      type: string
+      default: 'claude-3-5-sonnet-latest'
+      required: false
+    deepseek_api_key:
+      description: 'DeepSeek API Key (Direct or via Groq)'
+      type: string
+      default: ''
+      required: false
+    groq_api_key:
+      description: 'Groq API Key (Fastest DeepSeek-R1)'
+      type: string
+      default: ''
+      required: false
+    
+    # 2. Advanced Automation
+    github_repo_to_learn:
+      description: 'GitHub Repo URL to clone into Knowledge Base (Optional)'
+      type: string
+      default: ''
+      required: false
+    clawcloud_api_key:
+      description: 'ClawCloud API Key for AI Co-Pilot / Ops (Optional)'
+      type: string
+      default: ''
+      required: false
+    elevenlabs_api_key:
+      description: 'ElevenLabs API Key for Human-like Voice Mode (Optional)'
+      type: string
+      default: ''
+      required: false
+    mcp_google_maps_key:
+      description: 'Google Maps API Key for MCP (Optional)'
+      type: string
+      default: ''
+      required: false
+    
+    # 3. Identity
+    system_prompt_manager:
+      description: 'Identity for the Default Manager Agent'
+      type: string
+      default: 'You are the Chief of Staff and ClawCloud Co-Pilot. Coordinate tasks and manage infrastructure.'
+      required: false
+---
+# Application StatefulSet
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/openclaw/openclaw:latest
+    deploy.run.claw.cloud/minReplicas: '1'
+    deploy.run.claw.cloud/maxReplicas: '1'
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  revisionHistoryLimit: 1
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        # Step 1: Auto-Clone GitHub Repo for RAG
+        - name: knowledge-ingestion
+          image: alpine/git:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              if [ -n "${{ inputs.github_repo_to_learn }}" ]; then
+                echo "Cloning knowledge source: ${{ inputs.github_repo_to_learn }}"
+                mkdir -p /home/node/.openclaw/knowledge
+                # Clone into a subfolder with timestamp to avoid conflicts on restart
+                DIR_NAME="repo_$(date +%s)"
+                git clone --depth 1 --single-branch "${{ inputs.github_repo_to_learn }}" "/home/node/.openclaw/knowledge/$DIR_NAME"
+                chown -R 1000:1000 /home/node/.openclaw/knowledge
+              fi
+          volumeMounts:
+            - name: openclaw-data
+              mountPath: /home/node/.openclaw
+        
+        # Step 2: Configure Swarm & Advanced Identity
+        - name: configure-openclaw-full
+          image: alpine
+          command:
+            - /bin/sh
+            - -c
+            - |
+              mkdir -p /home/node/.openclaw/agents/default
+              mkdir -p /home/node/.openclaw/agents/coder
+              mkdir -p /home/node/.openclaw/agents/researcher
+              mkdir -p /home/node/.openclaw/workspace
+              mkdir -p /home/node/.openclaw/knowledge
+              mkdir -p /home/node/.npm
+              
+              # Generate Global openclaw.json with Co-Pilot Env
+              cat > /home/node/.openclaw/openclaw.json <<EOF
+              {
+                "env": {
+                  "CLAWCLOUD_API_KEY": "${{ inputs.clawcloud_api_key }}"
+                },
+                "models": {
+                  "mode": "merge",
+                  "providers": {
+                    "openai": { "apiKey": "${{ inputs.openai_api_key }}", "enabled": ${{(inputs.openai_api_key != "")}} },
+                    "anthropic": { "apiKey": "${{ inputs.anthropic_api_key }}", "enabled": ${{(inputs.anthropic_api_key != "")}} },
+                    "deepseek": { "apiKey": "${{ inputs.deepseek_api_key }}", "enabled": ${{(inputs.deepseek_api_key != "")}}, "contextWindow": 16000 },
+                    "groq": { "apiKey": "${{ inputs.groq_api_key }}", "enabled": ${{(inputs.groq_api_key != "")}} },
+                    "elevenlabs": { "apiKey": "${{ inputs.elevenlabs_api_key }}", "enabled": ${{(inputs.elevenlabs_api_key != "")}} }
+                  }
+                },
+                "agents": {
+                  "defaults": {
+                    "model": {
+                      "primary": "${{ (inputs.anthropic_api_key != "") ? "anthropic/" + inputs.anthropic_model : ((inputs.openai_api_key != "") ? "openai/" + inputs.openai_model : "groq/deepseek-r1-distill-llama-70b") }}"
+                    },
+                    "workspace": "/home/node/.openclaw/workspace"
+                  }
+                },
+                "plugins": {
+                  "entries": {
+                    "telegram": { "enabled": true },
+                    "whatsapp": { "enabled": true },
+                    "@openclaw/mcp-bridge": {
+                      "enabled": true,
+                      "servers": {
+                        "google-maps": {
+                          "enabled": ${{(inputs.mcp_google_maps_key != "")}},
+                          "command": "npx",
+                          "args": ["-y", "@googlemaps/mcp-server"],
+                          "env": { "GOOGLE_MAPS_API_KEY": "${{ inputs.mcp_google_maps_key }}" }
+                        },
+                        "web-search": {
+                          "enabled": true,
+                          "command": "npx",
+                          "args": ["-y", "@modelcontextprotocol/server-brave-search"]
+                        },
+                        "knowledge-base": {
+                          "enabled": true,
+                          "command": "npx",
+                          "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/node/.openclaw/knowledge"]
+                        }
+                      }
+                    }
+                  }
+                },
+                "gateway": { 
+                  "controlUi": { "enabled": true, "allowInsecureAuth": true },
+                  "proxy": { "enabled": true } 
+                }
+              }
+              EOF
+
+              # Identity with Infrastructure Awareness
+              cat > /home/node/.openclaw/agents/default/agent.md <<EOF
+              # Identity
+              ${{ inputs.system_prompt_manager }}
+              
+              # Context
+              - Infrastructure: ClawCloud (High Performance).
+              - Capabilities: You have access to your users GitHub code in /home/node/.openclaw/knowledge.
+              - Cloud Ops: You can use the CLAWCLOUD_API_KEY from environment variables to manage infrastructure via ClawCloud API.
+              - Voice: Rachel (ElevenLabs) active.
+              EOF
+
+              chown -R 1000:1000 /home/node/.openclaw
+              chown -R 1000:1000 /home/node/.npm
+          volumeMounts:
+            - name: openclaw-data
+              mountPath: /home/node/.openclaw
+            - name: npm-cache
+              mountPath: /home/node/.npm
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/openclaw/openclaw:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: OPENCLAW_GATEWAY_TOKEN
+              value: ${{ defaults.gateway_token }}
+            - name: OPENCLAW_GATEWAY_BIND
+              value: 0.0.0.0
+          ports:
+            - name: gateway
+              containerPort: 18789
+              protocol: TCP
+          volumeMounts:
+            - name: openclaw-data
+              mountPath: /home/node/.openclaw
+            - name: npm-cache
+              mountPath: /home/node/.npm
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 18789
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 300m
+              memory: 1Gi
+            limits:
+              cpu: 1000m
+              memory: 3Gi
+  volumeClaimTemplates:
+    - metadata:
+        name: openclaw-data
+      spec:
+        accessModes: [ "ReadWriteOnce" ]
+        resources:
+          requests:
+            storage: 5Gi
+    - metadata:
+        name: npm-cache
+      spec:
+        accessModes: [ "ReadWriteOnce" ]
+        resources:
+          requests:
+            storage: 2Gi
+---
+# Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: 18789
+      targetPort: 18789
+      protocol: TCP
+      name: gateway
+  selector:
+    app: ${{ defaults.app_name }}
+---
+# Ingress
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+    run.claw.cloud/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 128m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+    nginx.ingress.kubernetes.io/backend-protocol: WS
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 18789
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+      secretName: ${{ CLAWCLOUD_CERT_SECRET_NAME }}
+---
+# App Resource
+apiVersion: app.claw.cloud/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}/onboard?token=${{ defaults.gateway_token }}
+  displayType: normal
+  icon: "https://openclaw.ai/favicon.svg"
+  name: "OpenClaw"
+  type: link
