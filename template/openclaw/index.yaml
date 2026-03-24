@@ -3,14 +3,14 @@ kind: Template
 metadata:
   name: openclaw
 spec:
-  title: 'OpenClaw (AI Command Center)'
+  title: 'OpenClaw (AI Command Center & Co-Pilot)'
   type: official
   author: 'ClawCloud Run'
   author_id: 180503656
   date: 2026-03-25
   url: 'https://openclaw.ai/'
   gitRepo: 'https://github.com/openclaw/openclaw'
-  description: 'Your Personal AI Command Center. Features Agent Swarm (Coder, Researcher, Manager), Voice Mode, Local Knowledge Base, and MCP integrations.'
+  description: 'Ultimate AI Command Center for ClawCloud. Features Agent Swarm, GitHub Knowledge Ingestion, infrastructure awareness, and Voice Mode.'
   readme: 'https://raw.githubusercontent.com/openclaw/openclaw/refs/heads/main/README.md'
   icon: 'https://openclaw.ai/favicon.svg'
   templateType: inline
@@ -61,9 +61,14 @@ spec:
       default: ''
       required: false
     
-    # 2. Advanced Integrations
-    mcp_google_maps_key:
-      description: 'Google Maps API Key for MCP (Optional)'
+    # 2. Advanced Automation
+    github_repo_to_learn:
+      description: 'GitHub Repo URL to clone into Knowledge Base (Optional)'
+      type: string
+      default: ''
+      required: false
+    clawcloud_api_key:
+      description: 'ClawCloud API Key for AI Co-Pilot / Ops (Optional)'
       type: string
       default: ''
       required: false
@@ -72,12 +77,17 @@ spec:
       type: string
       default: ''
       required: false
+    mcp_google_maps_key:
+      description: 'Google Maps API Key for MCP (Optional)'
+      type: string
+      default: ''
+      required: false
     
-    # 3. System Defaults
+    # 3. Identity
     system_prompt_manager:
       description: 'Identity for the Default Manager Agent'
       type: string
-      default: 'You are the Chief of Staff. Coordinate tasks, manage schedules, and delegate complex coding to the Coder agent.'
+      default: 'You are the Chief of Staff and ClawCloud Co-Pilot. Coordinate tasks and manage infrastructure.'
       required: false
 ---
 # Application StatefulSet
@@ -104,13 +114,32 @@ spec:
     spec:
       automountServiceAccountToken: false
       initContainers:
-        - name: configure-openclaw-swarm
+        # Step 1: Auto-Clone GitHub Repo for RAG
+        - name: knowledge-ingestion
+          image: alpine/git:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              if [ -n "${{ inputs.github_repo_to_learn }}" ]; then
+                echo "Cloning knowledge source: ${{ inputs.github_repo_to_learn }}"
+                mkdir -p /home/node/.openclaw/knowledge
+                # Clone into a subfolder with timestamp to avoid conflicts on restart
+                DIR_NAME="repo_$(date +%s)"
+                git clone --depth 1 --single-branch "${{ inputs.github_repo_to_learn }}" "/home/node/.openclaw/knowledge/$DIR_NAME"
+                chown -R 1000:1000 /home/node/.openclaw/knowledge
+              fi
+          volumeMounts:
+            - name: openclaw-data
+              mountPath: /home/node/.openclaw
+        
+        # Step 2: Configure Swarm & Advanced Identity
+        - name: configure-openclaw-full
           image: alpine
           command:
             - /bin/sh
             - -c
             - |
-              # Create Base Directories
               mkdir -p /home/node/.openclaw/agents/default
               mkdir -p /home/node/.openclaw/agents/coder
               mkdir -p /home/node/.openclaw/agents/researcher
@@ -118,9 +147,12 @@ spec:
               mkdir -p /home/node/.openclaw/knowledge
               mkdir -p /home/node/.npm
               
-              # Generate Global openclaw.json
+              # Generate Global openclaw.json with Co-Pilot Env
               cat > /home/node/.openclaw/openclaw.json <<EOF
               {
+                "env": {
+                  "CLAWCLOUD_API_KEY": "${{ inputs.clawcloud_api_key }}"
+                },
                 "models": {
                   "mode": "merge",
                   "providers": {
@@ -157,7 +189,7 @@ spec:
                           "command": "npx",
                           "args": ["-y", "@modelcontextprotocol/server-brave-search"]
                         },
-                        "local-knowledge": {
+                        "knowledge-base": {
                           "enabled": true,
                           "command": "npx",
                           "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/node/.openclaw/knowledge"]
@@ -173,40 +205,18 @@ spec:
               }
               EOF
 
-              # 1. Manager Agent (Default)
+              # Identity with Infrastructure Awareness
               cat > /home/node/.openclaw/agents/default/agent.md <<EOF
               # Identity
               ${{ inputs.system_prompt_manager }}
               
-              # Voice (ElevenLabs override)
-              <voice id="Rachel" stability="0.5" similarity_boost="0.75" />
-
               # Context
-              You are running on ClawCloud. You have access to local knowledge in /home/node/.openclaw/knowledge.
-              If a task involves deep coding, recommend switching to the 'coder' agent.
+              - Infrastructure: ClawCloud (High Performance).
+              - Capabilities: You have access to your users GitHub code in /home/node/.openclaw/knowledge.
+              - Cloud Ops: You can use the CLAWCLOUD_API_KEY from environment variables to manage infrastructure via ClawCloud API.
+              - Voice: Rachel (ElevenLabs) active.
               EOF
 
-              # 2. Coder Agent
-              cat > /home/node/.openclaw/agents/coder/agent.md <<EOF
-              # Identity
-              You are a Senior Principal Engineer. You write clean, DRY, and secure code.
-              
-              # Workflow
-              Always think before writing code. Use MCP tools to read the filesystem if needed.
-              Focus strictly on the technical implementation. No fluff.
-              EOF
-
-              # 3. Researcher Agent
-              cat > /home/node/.openclaw/agents/researcher/agent.md <<EOF
-              # Identity
-              You are a Lead Researcher. You verify facts, search the web, and summarize data.
-              
-              # Workflow
-              Always use the Brave Search MCP tool to find the latest information. Do not guess facts.
-              Cite your sources with URLs.
-              EOF
-
-              # Permissions Fix
               chown -R 1000:1000 /home/node/.openclaw
               chown -R 1000:1000 /home/node/.npm
           volumeMounts:
@@ -234,13 +244,19 @@ spec:
               mountPath: /home/node/.openclaw
             - name: npm-cache
               mountPath: /home/node/.npm
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 18789
+            initialDelaySeconds: 60
+            periodSeconds: 30
           resources:
             requests:
-              cpu: 250m
-              memory: 768Mi
+              cpu: 300m
+              memory: 1Gi
             limits:
               cpu: 1000m
-              memory: 2Gi
+              memory: 3Gi
   volumeClaimTemplates:
     - metadata:
         name: openclaw-data
@@ -248,14 +264,14 @@ spec:
         accessModes: [ "ReadWriteOnce" ]
         resources:
           requests:
-            storage: 2Gi
+            storage: 5Gi
     - metadata:
         name: npm-cache
       spec:
         accessModes: [ "ReadWriteOnce" ]
         resources:
           requests:
-            storage: 1Gi
+            storage: 2Gi
 ---
 # Service
 apiVersion: v1
@@ -284,7 +300,7 @@ metadata:
     run.claw.cloud/app-deploy-manager-domain: ${{ defaults.app_host }}
   annotations:
     kubernetes.io/ingress.class: nginx
-    nginx.ingress.kubernetes.io/proxy-body-size: 64m
+    nginx.ingress.kubernetes.io/proxy-body-size: 128m
     nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
     nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
     nginx.ingress.kubernetes.io/backend-protocol: WS

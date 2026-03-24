@@ -1,0 +1,11 @@
+Comprehensive "Command Center" update for the OpenClaw template:
+1. **Agent Swarm Architecture**: Automatically deploys 3 pre-configured agents: 
+   - `default` (Manager)
+   - `coder` (Software Engineer)
+   - `researcher` (Web Researcher)
+2. **Voice-First Ready**: Added `elevenlabs_api_key` input to instantly enable human-like voice conversations (Talk Mode).
+3. **Local Knowledge Base**: Configured a `/home/node/.openclaw/knowledge` volume and mounted it to the MCP File System server. Users can upload docs for instant RAG.
+4. **AI Gateway Proxy**: Enabled `gateway.proxy` in the config so users can use their ClawCloud instance as an API endpoint for Cursor, VS Code, etc.
+5. **New AI Providers**: Direct support for **DeepSeek** and **Groq** (DeepSeek-R1).
+6. **Auto-Onboarding**: Updated App URL to include the gateway token for a seamless first-run experience.
+7. **Resource Optimization**: Increased storage to 2GB for the main volume and RAM to 768MB to handle multiple agents and MCP servers smoothly.
