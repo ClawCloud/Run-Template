@@ -3,14 +3,14 @@ kind: Template
 metadata:
   name: openclaw
 spec:
-  title: 'OpenClaw (Clawdbot/Moltbot)'
+  title: 'OpenClaw (Official AI Assistant)'
   type: official
   author: 'ClawCloud Run'
   author_id: 180503656
   date: 2026-03-25
   url: 'https://openclaw.ai/'
   gitRepo: 'https://github.com/openclaw/openclaw'
-  description: 'Your own personal AI assistant. Any OS. Any Platform. The lobster way. 🦞'
+  description: 'Personal AI assistant with multi-channel support (WhatsApp, Telegram, Discord) and MCP tools. Optimized for ClawCloud.'
   readme: 'https://raw.githubusercontent.com/openclaw/openclaw/refs/heads/main/README.md'
   icon: 'https://openclaw.ai/favicon.svg'
   templateType: inline
@@ -29,35 +29,45 @@ spec:
       type: string
       value: ${{ random(64) }}
   inputs:
-    openai_base_url:
-      description: 'OpenAI-compatible base URL'
-      type: string
-      default: 'https://api.openai.com/v1'
-      required: false
     openai_api_key:
-      description: 'API key for the OpenAI-compatible provider'
+      description: 'OpenAI API Key'
       type: string
       default: ''
       required: false
     openai_model:
-      description: 'Default model ID'
+      description: 'Default OpenAI Model'
       type: string
-      default: 'gpt-5.2'
-      required: false
-    anthropic_base_url:
-      description: 'Anthropic-compatible base URL'
-      type: string
-      default: 'https://api.anthropic.com/v1/messages'
+      default: 'gpt-4o'
       required: false
     anthropic_api_key:
-      description: 'API key for the Anthropic-compatible provider'
+      description: 'Anthropic API Key'
       type: string
       default: ''
       required: false
     anthropic_model:
-      description: 'Default model ID'
+      description: 'Default Anthropic Model'
       type: string
-      default: 'claude-opus-4-5-20251101'
+      default: 'claude-3-5-sonnet-latest'
+      required: false
+    deepseek_api_key:
+      description: 'DeepSeek API Key (Direct or via Groq)'
+      type: string
+      default: ''
+      required: false
+    groq_api_key:
+      description: 'Groq API Key (for fast DeepSeek-R1)'
+      type: string
+      default: ''
+      required: false
+    mcp_google_maps_key:
+      description: 'Google Maps API Key for MCP (Optional)'
+      type: string
+      default: ''
+      required: false
+    system_prompt_custom:
+      description: 'Custom identity for your AI assistant'
+      type: string
+      default: 'You are an autonomous executive assistant running on ClawCloud infrastructure.'
       required: false
 ---
 # Application StatefulSet
@@ -84,25 +94,77 @@ spec:
     spec:
       automountServiceAccountToken: false
       initContainers:
-        - name: take-data-dir-ownership
+        - name: configure-openclaw
           image: alpine
           command:
             - /bin/sh
             - -c
             - |
-              chown 1000:1000 /home/node/.openclaw
-              chown 1000:1000 /home/node/.openclaw/workspace
-              chown 1000:1000 /home/node/.npm
+              mkdir -p /home/node/.openclaw/agents/default
+              mkdir -p /home/node/.openclaw/workspace
+              mkdir -p /home/node/.npm
+              
+              # Generate openclaw.json
               cat > /home/node/.openclaw/openclaw.json <<EOF
-              {"models":{"mode":"merge","providers":{"openai":{"baseUrl":"${{ inputs.openai_base_url }}","apiKey":"${{ inputs.openai_api_key }}","auth":"api-key","api":"openai-completions","models":[{"id":"${{ inputs.openai_model }}","name":"${{ inputs.openai_model }}","api":"openai-completions","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":200000,"maxTokens":8192}]},"anthropic":{"baseUrl":"${{ inputs.anthropic_base_url }}","apiKey":"${{ inputs.anthropic_api_key }}","auth":"api-key","api":"anthropic-messages","models":[{"id":"${{ inputs.anthropic_model }}","name":"${{ inputs.anthropic_model }}","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":200000,"maxTokens":8192}]}}},"agents":{"defaults":{"model":{"primary":"anthropic/${{ inputs.anthropic_model }}"},"models":{"openai/${{ inputs.openai_model }}":{},"anthropic/${{ inputs.anthropic_model }}":{}},"compaction":{"mode":"safeguard"},"workspace":"/home/node/.openclaw/workspace","maxConcurrent":4,"subagents":{"maxConcurrent":8}}},"messages":{"ackReactionScope":"group-mentions"},"commands":{"native":"auto","nativeSkills":"auto","restart":true},"gateway":{"controlUi":{"enabled":true,"allowInsecureAuth":true}},"plugins":{"entries":{"telegram":{"enabled":true}}}}
+              {
+                "models": {
+                  "mode": "merge",
+                  "providers": {
+                    "openai": { "apiKey": "${{ inputs.openai_api_key }}", "enabled": ${{(inputs.openai_api_key != "")}} },
+                    "anthropic": { "apiKey": "${{ inputs.anthropic_api_key }}", "enabled": ${{(inputs.anthropic_api_key != "")}} },
+                    "deepseek": { "apiKey": "${{ inputs.deepseek_api_key }}", "enabled": ${{(inputs.deepseek_api_key != "")}}, "contextWindow": 16000 },
+                    "groq": { "apiKey": "${{ inputs.groq_api_key }}", "enabled": ${{(inputs.groq_api_key != "")}} }
+                  }
+                },
+                "agents": {
+                  "defaults": {
+                    "model": {
+                      "primary": "${{ (inputs.anthropic_api_key != "") ? "anthropic/" + inputs.anthropic_model : ((inputs.openai_api_key != "") ? "openai/" + inputs.openai_model : "groq/deepseek-r1-distill-llama-70b") }}"
+                    },
+                    "workspace": "/home/node/.openclaw/workspace"
+                  }
+                },
+                "plugins": {
+                  "entries": {
+                    "telegram": { "enabled": true },
+                    "@openclaw/mcp-bridge": {
+                      "enabled": true,
+                      "servers": {
+                        "google-maps": {
+                          "enabled": ${{(inputs.mcp_google_maps_key != "")}},
+                          "command": "npx",
+                          "args": ["-y", "@googlemaps/mcp-server"],
+                          "env": { "GOOGLE_MAPS_API_KEY": "${{ inputs.mcp_google_maps_key }}" }
+                        },
+                        "web-search": {
+                          "enabled": true,
+                          "command": "npx",
+                          "args": ["-y", "@modelcontextprotocol/server-brave-search"]
+                        }
+                      }
+                    }
+                  }
+                },
+                "gateway": { "controlUi": { "enabled": true, "allowInsecureAuth": true } }
+              }
               EOF
-          resources: {}
+
+              # Set Custom Identity
+              cat > /home/node/.openclaw/agents/default/agent.md <<EOF
+              # Identity
+              ${{ inputs.system_prompt_custom }}
+
+              # Context
+              You are running on ClawCloud High-Performance Infrastructure.
+              User's Gateway Token: ${{ defaults.gateway_token }}
+              EOF
+
+              chown -R 1000:1000 /home/node/.openclaw
+              chown -R 1000:1000 /home/node/.npm
           volumeMounts:
-            - name: vn-homevn-nodevn-vn-openclaw
+            - name: openclaw-data
               mountPath: /home/node/.openclaw
-            - name: vn-homevn-nodevn-workspace
-              mountPath: /home/node/.openclaw/workspace
-            - name: vn-homevn-nodevn-npm
+            - name: npm-cache
               mountPath: /home/node/.npm
       containers:
         - name: ${{ defaults.app_name }}
@@ -111,70 +173,41 @@ spec:
           env:
             - name: NODE_ENV
               value: production
-            - name: OPENCLAW_GATEWAY_BIND
-              value: 0.0.0.0
             - name: OPENCLAW_GATEWAY_TOKEN
               value: ${{ defaults.gateway_token }}
-            - name: DISCORD_BOT_TOKEN
-            - name: TELEGRAM_BOT_TOKEN
-            - name: WHATSAPP_SESSION_PATH
-              value: /home/node/.openclaw/whatsapp
-            - name: SLACK_BOT_TOKEN
-            - name: SLACK_APP_TOKEN
-            - name: GATEWAY_BIND
-              value: lan
+            - name: OPENCLAW_GATEWAY_BIND
+              value: 0.0.0.0
           ports:
             - name: gateway
               containerPort: 18789
               protocol: TCP
           volumeMounts:
-            - name: vn-homevn-nodevn-vn-openclaw
+            - name: openclaw-data
               mountPath: /home/node/.openclaw
-            - name: vn-homevn-nodevn-workspace
-              mountPath: /home/node/.openclaw/workspace
-            - name: vn-homevn-nodevn-npm
+            - name: npm-cache
               mountPath: /home/node/.npm
           resources:
             requests:
-              cpu: 100m
-              memory: 204Mi
+              cpu: 200m
+              memory: 512Mi
             limits:
               cpu: 1000m
               memory: 2Gi
   volumeClaimTemplates:
     - metadata:
-        annotations:
-          path: /home/node/.openclaw
-          value: '0.1'
-        name: vn-homevn-nodevn-vn-openclaw
+        name: openclaw-data
       spec:
-        accessModes:
-          - ReadWriteOnce
+        accessModes: [ "ReadWriteOnce" ]
         resources:
           requests:
-            storage: 0.1Gi
+            storage: 1Gi
     - metadata:
-        annotations:
-          path: /home/node/.openclaw/workspace
-          value: '0.1'
-        name: vn-homevn-nodevn-workspace
+        name: npm-cache
       spec:
-        accessModes:
-          - ReadWriteOnce
+        accessModes: [ "ReadWriteOnce" ]
         resources:
           requests:
-            storage: 0.1Gi
-    - metadata:
-        annotations:
-          path: /home/node/.npm
-          value: '0.2'
-        name: vn-homevn-nodevn-npm
-      spec:
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: 0.2Gi
+            storage: 1Gi
 ---
 # Service
 apiVersion: v1
@@ -192,7 +225,6 @@ spec:
       name: gateway
   selector:
     app: ${{ defaults.app_name }}
-
 ---
 # Ingress
 apiVersion: networking.k8s.io/v1
@@ -204,7 +236,7 @@ metadata:
     run.claw.cloud/app-deploy-manager-domain: ${{ defaults.app_host }}
   annotations:
     kubernetes.io/ingress.class: nginx
-    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/proxy-body-size: 64m
     nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
     nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
     nginx.ingress.kubernetes.io/backend-protocol: WS
@@ -224,7 +256,6 @@ spec:
     - hosts:
         - ${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
       secretName: ${{ CLAWCLOUD_CERT_SECRET_NAME }}
-
 ---
 # App Resource
 apiVersion: app.claw.cloud/v1
@@ -235,7 +266,7 @@ metadata:
     run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
 spec:
   data:
-    url: https://${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+    url: https://${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}/onboard?token=${{ defaults.gateway_token }}
   displayType: normal
   icon: "https://openclaw.ai/favicon.svg"
   name: "OpenClaw"
