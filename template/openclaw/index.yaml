@@ -7,7 +7,7 @@ spec:
   type: official
   author: 'ClawCloud Run'
   author_id: 180503656
-  date: 2026-01-27
+  date: 2026-03-25
   url: 'https://openclaw.ai/'
   gitRepo: 'https://github.com/openclaw/openclaw'
   description: 'Your own personal AI assistant. Any OS. Any Platform. The lobster way. 🦞'
@@ -66,7 +66,7 @@ kind: StatefulSet
 metadata:
   name: ${{ defaults.app_name }}
   annotations:
-    originImageName: ghcr.io/yangchuansheng/clawdbot:20260128025645
+    originImageName: ghcr.io/openclaw/openclaw:latest
     deploy.run.claw.cloud/minReplicas: '1'
     deploy.run.claw.cloud/maxReplicas: '1'
   labels:
@@ -90,35 +90,35 @@ spec:
             - /bin/sh
             - -c
             - |
-              chown 1000:1000 /home/clawdbot/.clawdbot
-              chown 1000:1000 /home/clawdbot/workspace
-              chown 1000:1000 /home/clawdbot/.npm
-              cat > /home/clawdbot/.clawdbot/clawdbot.json <<EOF
-              {"models":{"mode":"merge","providers":{"openai":{"baseUrl":"${{ inputs.openai_base_url }}","apiKey":"${{ inputs.openai_api_key }}","auth":"api-key","api":"openai-completions","models":[{"id":"${{ inputs.openai_model }}","name":"${{ inputs.openai_model }}","api":"openai-completions","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":200000,"maxTokens":8192}]},"anthropic":{"baseUrl":"${{ inputs.anthropic_base_url }}","apiKey":"${{ inputs.anthropic_api_key }}","auth":"api-key","api":"anthropic-messages","models":[{"id":"${{ inputs.anthropic_model }}","name":"${{ inputs.anthropic_model }}","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":200000,"maxTokens":8192}]}}},"agents":{"defaults":{"model":{"primary":"anthropic/${{ inputs.anthropic_model }}"},"models":{"openai/${{ inputs.openai_model }}":{},"anthropic/${{ inputs.anthropic_model }}":{}},"compaction":{"mode":"safeguard"},"workspace":"/home/clawdbot/workspace","maxConcurrent":4,"subagents":{"maxConcurrent":8}}},"messages":{"ackReactionScope":"group-mentions"},"commands":{"native":"auto","nativeSkills":"auto","restart":true},"gateway":{"controlUi":{"enabled":true,"allowInsecureAuth":true}},"plugins":{"entries":{"telegram":{"enabled":true}}}}
+              chown 1000:1000 /home/node/.openclaw
+              chown 1000:1000 /home/node/.openclaw/workspace
+              chown 1000:1000 /home/node/.npm
+              cat > /home/node/.openclaw/openclaw.json <<EOF
+              {"models":{"mode":"merge","providers":{"openai":{"baseUrl":"${{ inputs.openai_base_url }}","apiKey":"${{ inputs.openai_api_key }}","auth":"api-key","api":"openai-completions","models":[{"id":"${{ inputs.openai_model }}","name":"${{ inputs.openai_model }}","api":"openai-completions","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":200000,"maxTokens":8192}]},"anthropic":{"baseUrl":"${{ inputs.anthropic_base_url }}","apiKey":"${{ inputs.anthropic_api_key }}","auth":"api-key","api":"anthropic-messages","models":[{"id":"${{ inputs.anthropic_model }}","name":"${{ inputs.anthropic_model }}","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":200000,"maxTokens":8192}]}}},"agents":{"defaults":{"model":{"primary":"anthropic/${{ inputs.anthropic_model }}"},"models":{"openai/${{ inputs.openai_model }}":{},"anthropic/${{ inputs.anthropic_model }}":{}},"compaction":{"mode":"safeguard"},"workspace":"/home/node/.openclaw/workspace","maxConcurrent":4,"subagents":{"maxConcurrent":8}}},"messages":{"ackReactionScope":"group-mentions"},"commands":{"native":"auto","nativeSkills":"auto","restart":true},"gateway":{"controlUi":{"enabled":true,"allowInsecureAuth":true}},"plugins":{"entries":{"telegram":{"enabled":true}}}}
               EOF
           resources: {}
           volumeMounts:
-            - name: vn-homevn-clawdbotvn-vn-clawdbot
-              mountPath: /home/clawdbot/.clawdbot
-            - name: vn-homevn-clawdbotvn-workspace
-              mountPath: /home/clawdbot/workspace
-            - name: vn-homevn-clawdbotvn-npm
-              mountPath: /home/clawdbot/.npm
+            - name: vn-homevn-nodevn-vn-openclaw
+              mountPath: /home/node/.openclaw
+            - name: vn-homevn-nodevn-workspace
+              mountPath: /home/node/.openclaw/workspace
+            - name: vn-homevn-nodevn-npm
+              mountPath: /home/node/.npm
       containers:
         - name: ${{ defaults.app_name }}
-          image: ghcr.io/yangchuansheng/clawdbot:20260128025645
+          image: ghcr.io/openclaw/openclaw:latest
           imagePullPolicy: IfNotPresent
           env:
             - name: NODE_ENV
               value: production
-            - name: CLAWDBOT_GATEWAY_BIND
+            - name: OPENCLAW_GATEWAY_BIND
               value: 0.0.0.0
-            - name: CLAWDBOT_GATEWAY_TOKEN
+            - name: OPENCLAW_GATEWAY_TOKEN
               value: ${{ defaults.gateway_token }}
             - name: DISCORD_BOT_TOKEN
             - name: TELEGRAM_BOT_TOKEN
             - name: WHATSAPP_SESSION_PATH
-              value: /home/clawdbot/.clawdbot/whatsapp
+              value: /home/node/.openclaw/whatsapp
             - name: SLACK_BOT_TOKEN
             - name: SLACK_APP_TOKEN
             - name: GATEWAY_BIND
@@ -128,12 +128,12 @@ spec:
               containerPort: 18789
               protocol: TCP
           volumeMounts:
-            - name: vn-homevn-clawdbotvn-vn-clawdbot
-              mountPath: /home/clawdbot/.clawdbot
-            - name: vn-homevn-clawdbotvn-workspace
-              mountPath: /home/clawdbot/workspace
-            - name: vn-homevn-clawdbotvn-npm
-              mountPath: /home/clawdbot/.npm
+            - name: vn-homevn-nodevn-vn-openclaw
+              mountPath: /home/node/.openclaw
+            - name: vn-homevn-nodevn-workspace
+              mountPath: /home/node/.openclaw/workspace
+            - name: vn-homevn-nodevn-npm
+              mountPath: /home/node/.npm
           resources:
             requests:
               cpu: 100m
@@ -144,9 +144,9 @@ spec:
   volumeClaimTemplates:
     - metadata:
         annotations:
-          path: /home/clawdbot/.clawdbot
+          path: /home/node/.openclaw
           value: '0.1'
-        name: vn-homevn-clawdbotvn-vn-clawdbot
+        name: vn-homevn-nodevn-vn-openclaw
       spec:
         accessModes:
           - ReadWriteOnce
@@ -155,9 +155,9 @@ spec:
             storage: 0.1Gi
     - metadata:
         annotations:
-          path: /home/clawdbot/workspace
+          path: /home/node/.openclaw/workspace
           value: '0.1'
-        name: vn-homevn-clawdbotvn-workspace
+        name: vn-homevn-nodevn-workspace
       spec:
         accessModes:
           - ReadWriteOnce
@@ -166,9 +166,9 @@ spec:
             storage: 0.1Gi
     - metadata:
         annotations:
-          path: /home/clawdbot/.npm
+          path: /home/node/.npm
           value: '0.2'
-        name: vn-homevn-clawdbotvn-npm
+        name: vn-homevn-nodevn-npm
       spec:
         accessModes:
           - ReadWriteOnce
