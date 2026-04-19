@@ -1,0 +1,37 @@
+apiVersion: app.claw.cloud/v1
+kind: Template
+metadata:
+  name: server-monitor-pro
+spec:
+  title: "Server Monitor Pro"
+  type: community
+  author: 你的GitHub用户名
+  date: 2026-04-20
+  url: "https://github.com/a63414262/server-monitor"
+  gitRepo: "https://github.com/a63414262/server-monitor"
+  description: "极简、美观的服务器探针与监控大盘，支持 SQLite 持久化、5套主题与 Telegram 离线告警。"
+  readme: "https://raw.githubusercontent.com/ClawCloud/Run-Template/main/apps/server-monitor-pro/README.md"
+  icon: "https://raw.githubusercontent.com/ClawCloud/Run-Template/main/apps/server-monitor-pro/icon.svg"
+  categories:
+    - Tools
+    - Monitoring
+  components:
+    - name: server-monitor
+      type: web
+      image: ghcr.io/a63414262/server-monitor:latest
+      cpu: 0.1
+      memory: 128Mi
+      ports:
+        - port: 3000
+          protocol: TCP
+          expose: true
+      env:
+        - name: PORT
+          value: "3000"
+        - name: API_SECRET
+          value: "admin123"
+        - name: DB_PATH
+          value: "/app/data/monitor.db"
+      volumes:
+        - path: /app/data
+          size: 1Gi
