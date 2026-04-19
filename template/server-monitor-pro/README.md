@@ -1,11 +1,4 @@
 ````markdown
-# ⚡ Server Monitor Pro (Node.js 容器版)
-
-[![Build and Push Docker Image](https://github.com/你的用户名/server-monitor/actions/workflows/docker.yml/badge.svg)](https://github.com/你的用户名/server-monitor/actions)
-![Node.js](https://img.shields.io/badge/Node.js-18+-green.svg)
-![Docker](https://img.shields.io/badge/Docker-Latest-blue.svg)
-![License](https://img.shields.io/badge/License-MIT-yellow.svg)
-
 **Server Monitor Pro** 是一款极其轻量、美观且易于部署的服务器监控系统。本项目专为 Claw Cloud (Sealos)、Docker 等容器化环境设计，采用 Node.js 后端 + SQLite3 持久化存储，支持 Telegram 离线告警、5 套美观主题自定义。
 
 > **背景：** 本版本由原 Cloudflare Worker 版本重构而来，解决了容器环境下数据持久化、Node.js 运行时适配以及登录验证等核心问题。
