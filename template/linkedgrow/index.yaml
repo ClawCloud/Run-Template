@@ -1,0 +1,337 @@
+apiVersion: app.claw.cloud/v1
+kind: Template
+metadata:
+  name: linkedgrow
+spec:
+  title: 'LinkedGrow'
+  type: community
+  author: Nicolas Lecocq
+  author_id: 196687772
+  date: 2026-09-05
+  url: 'https://linkedgrow.ai'
+  gitRepo: 'https://github.com/DigiHold/LinkedGrow'
+  description: 'LinkedGrow runs autonomous agents that find your leads and clients on LinkedIn, score every profile, send the invitation and run the first conversation, with post scheduling and analytics in the same dashboard.'
+  readme: 'https://raw.githubusercontent.com/ClawCloud/Run-Template/refs/heads/main/template/linkedgrow/README.md'
+  images:
+    - 'https://raw.githubusercontent.com/ClawCloud/Run-Template/refs/heads/main/template/linkedgrow/Picture1.png'
+    - 'https://raw.githubusercontent.com/ClawCloud/Run-Template/refs/heads/main/template/linkedgrow/Picture2.png'
+    - 'https://raw.githubusercontent.com/ClawCloud/Run-Template/refs/heads/main/template/linkedgrow/Picture3.png'
+  icon: 'https://raw.githubusercontent.com/DigiHold/LinkedGrow/main/docs/images/logo.svg'
+  templateType: inline
+  categories:
+    - ai
+    - tool
+  defaults:
+    app_host:
+      type: string
+      value: ${{ random(8) }}
+    app_name:
+      type: string
+      value: linkedgrow-${{ random(8) }}
+  inputs:
+    worker_slots:
+      description: 'Concurrent Chrome sessions the worker may open. One slot is one LinkedIn account working at a time.'
+      type: string
+      default: '2'
+      required: false
+
+---
+# The database. libSQL keeps the whole instance on one disk, so no managed
+# database has to be provisioned alongside this template.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}-db
+  annotations:
+    originImageName: ghcr.io/tursodatabase/libsql-server:latest
+    deploy.run.claw.cloud/minReplicas: '1'
+    deploy.run.claw.cloud/maxReplicas: '1'
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}-db
+    app: ${{ defaults.app_name }}-db
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  serviceName: ${{ defaults.app_name }}-db
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}-db
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}-db
+    spec:
+      terminationGracePeriodSeconds: 10
+      automountServiceAccountToken: false
+      containers:
+        - name: ${{ defaults.app_name }}-db
+          image: ghcr.io/tursodatabase/libsql-server:latest
+          env:
+            - name: SQLD_NODE
+              value: primary
+            - name: SQLD_DB_PATH
+              value: /var/lib/sqld/iku.db
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          ports:
+            - containerPort: 8080
+          imagePullPolicy: IfNotPresent
+          volumeMounts:
+            - name: linkedgrow-db
+              mountPath: /var/lib/sqld
+      volumes: []
+  volumeClaimTemplates:
+    - metadata:
+        annotations:
+          path: /var/lib/sqld
+          value: '5'
+        name: linkedgrow-db
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}-db
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}-db
+spec:
+  ports:
+    - port: 8080
+  selector:
+    app: ${{ defaults.app_name }}-db
+
+---
+# The app and the worker share one pod because they share two volumes. The app
+# writes the instance secrets into the config volume on its first start and the
+# worker reads them back from the same file, and both read and write the
+# uploads volume. A ReadWriteOnce claim cannot be mounted by two pods, so they
+# are two containers of one pod instead.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${{ defaults.app_name }}
+  annotations:
+    originImageName: ghcr.io/digihold/linkedgrow:latest
+    deploy.run.claw.cloud/minReplicas: '1'
+    deploy.run.claw.cloud/maxReplicas: '1'
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+    app: ${{ defaults.app_name }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  minReadySeconds: 10
+  serviceName: ${{ defaults.app_name }}
+  selector:
+    matchLabels:
+      app: ${{ defaults.app_name }}
+  template:
+    metadata:
+      labels:
+        app: ${{ defaults.app_name }}
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      # Both images run as uid 10001 and refuse to start on a volume they
+      # cannot write, so the mounts are handed to that group.
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: ${{ defaults.app_name }}
+          image: ghcr.io/digihold/linkedgrow:latest
+          env:
+            - name: TURSO_DATABASE_URL
+              value: http://${{ defaults.app_name }}-db:8080
+            - name: TURSO_AUTH_TOKEN
+              value: ''
+            - name: LINKEDGROW_EDITION
+              value: self-hosted
+            - name: STORAGE_ROOT
+              value: /data/uploads
+            - name: CONFIG_DIR
+              value: /data/config
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1024Mi
+          ports:
+            - containerPort: 3000
+          imagePullPolicy: IfNotPresent
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            failureThreshold: 30
+          volumeMounts:
+            - name: linkedgrow-config
+              mountPath: /data/config
+            - name: linkedgrow-uploads
+              mountPath: /data/uploads
+
+        - name: ${{ defaults.app_name }}-worker
+          image: ghcr.io/digihold/linkedgrow-worker:latest
+          # The image entrypoint reads the secrets file before it waits for the
+          # app, and in one pod both containers start at the same moment. This
+          # waits for the file the app writes, then runs that entrypoint.
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - 'until [ -f /data/config/secrets.env ]; do echo "worker: waiting for the app to write the instance secrets"; sleep 3; done; exec /app/entrypoint.sh'
+          env:
+            - name: TURSO_DATABASE_URL
+              value: http://${{ defaults.app_name }}-db:8080
+            - name: TURSO_AUTH_TOKEN
+              value: ''
+            - name: LINKEDGROW_EDITION
+              value: self-hosted
+            - name: WORKER_ENV
+              value: production
+            - name: APP_INTERNAL_URL
+              value: http://127.0.0.1:3000
+            - name: WORKER_SLOTS
+              value: ${{ inputs.worker_slots }}
+            - name: CONFIG_DIR
+              value: /data/config
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: 2000m
+              memory: 3072Mi
+          imagePullPolicy: IfNotPresent
+          volumeMounts:
+            - name: linkedgrow-config
+              mountPath: /data/config
+            - name: linkedgrow-uploads
+              mountPath: /data/uploads
+            - name: linkedgrow-profiles
+              mountPath: /data/profiles
+            # Chrome crashes on the default 64Mi of shared memory.
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+  volumeClaimTemplates:
+    - metadata:
+        annotations:
+          path: /data/config
+          value: '1'
+        name: linkedgrow-config
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
+    - metadata:
+        annotations:
+          path: /data/uploads
+          value: '5'
+        name: linkedgrow-uploads
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 5Gi
+    - metadata:
+        annotations:
+          path: /data/profiles
+          value: '10'
+        name: linkedgrow-profiles
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  ports:
+    - port: 3000
+  selector:
+    app: ${{ defaults.app_name }}
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+    run.claw.cloud/app-deploy-manager-domain: ${{ defaults.app_host }}
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      client_header_buffer_size 64k;
+      large_client_header_buffers 4 128k;
+    nginx.ingress.kubernetes.io/ssl-redirect: 'false'
+    nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/client-body-buffer-size: 64k
+    nginx.ingress.kubernetes.io/proxy-buffer-size: 64k
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      if ($request_uri ~* \.(js|css|gif|jpe?g|png)) {
+        expires 30d;
+        add_header Cache-Control "public";
+      }
+spec:
+  rules:
+    - host: ${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+      http:
+        paths:
+          - pathType: Prefix
+            path: /()(.*)
+            backend:
+              service:
+                name: ${{ defaults.app_name }}
+                port:
+                  number: 3000
+  tls:
+    - hosts:
+        - ${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+      secretName: ${{ CLAWCLOUD_CERT_SECRET_NAME }}
+
+---
+apiVersion: app.claw.cloud/v1
+kind: App
+metadata:
+  name: ${{ defaults.app_name }}
+  labels:
+    run.claw.cloud/app-deploy-manager: ${{ defaults.app_name }}
+spec:
+  data:
+    url: https://${{ defaults.app_host }}.${{ CLAWCLOUD_CLOUD_DOMAIN }}
+  displayType: normal
+  icon: "https://raw.githubusercontent.com/DigiHold/LinkedGrow/main/docs/images/logo.svg"
+  name: ${{ defaults.app_name }}
+  type: link
